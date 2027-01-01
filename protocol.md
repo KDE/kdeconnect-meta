@@ -197,6 +197,15 @@ The following sequence of events happens right after the discovery phase, when D
 - Both ends upgrade the connection to TLS, Device B acting as the client and Device A acting as the server. If the devices have previously paired (see Device Pairing), they will only allow the connection if the certificate is use matches the one that was stored when the devices were paired (aka certificate pinning). If they aren't paired, any certificate will be accepted (alike to SSH's Trust-On-First-Use).
 - Once the connection is secured with TLS, both devices send a packet with type `kdeconnect.identity` including their own `deviceId`, `protocolVersion`, `deviceName`, `deviceType`, `incomingCapabilities`, and `outgoingCapabilities`. If the `deviceId` or the `protocolVersion` don't match those used earlier to determine if the device is paired or not, the connection must be aborted.
 
+Two devices can discover each other and open a connection to the other at the same time. Each device could then finish the two connections in a different order and close the one the other device kept. To avoid it, devices that support this tie-break number the connections, and both keep the one with the highest number:
+- Device A sets `supportsTieBreak` to `true` in the first, unencrypted packet. A device must not reject a connection from a device that supports the tie-break just because it is also opening one to it.
+- Both devices send a `connectionNumber` in the encrypted packet. It's the number of the connection they are already using with the other device, or 0 if there is none, plus a random integer between 1 and 2^31. If the result would be larger than 2^53 - 1, they must not send it.
+- The number of the new connection is the highest of the two sent. If either device didn't send a valid one (an integer between 1 and 2^53 - 1), the connection has no number.
+
+When a device finishes establishing a new connection with a device it is already connected to, it must first check that both use the same certificate, and then keep only one of the two connections and close the other. If both have a number, the current connection is still open, and its number is higher than the new one's, it must keep the current connection. Otherwise, it must keep the new one.
+
+This way, a connection opened when either device was already using another always replaces it, while for connections opened at the same time the random part decides.
+
 Once this is done, each device has learnt about the other and can display it to the user by their name and an icon corresponding to the device type. Packets can now be exchanged between the two devices securely, although for unpaired devices all packets except pairing packets should be discarded.
 
 ### Packets
@@ -213,7 +222,8 @@ The KDE Connect identity packet is used to identify devices and their capabiliti
         "deviceId": "740bd4b9b4184ee497d6caf1da8151be",
         "protocolVersion": 8,
         "targetDeviceId": "abcdef1234567890abcdef1234567890",
-        "targetProtocolVersion": 8
+        "targetProtocolVersion": 8,
+        "supportsTieBreak": true
     }
 }
 ```
@@ -234,7 +244,8 @@ The KDE Connect identity packet is used to identify devices and their capabiliti
         "outgoingCapabilities": [
             "kdeconnect.mock.echo",
             "kdeconnect.mock.transfer"
-        ]
+        ],
+        "connectionNumber": 1804289383
     }
 }
 ```
@@ -282,6 +293,16 @@ The KDE Connect identity packet is used to identify devices and their capabiliti
     **`enum`**: `7`|`8`
 
     The latest protocol version implemented by the device. The current version of the protocol described in this document is `8`.
+
+* `supportsTieBreak`: [**`Boolean`**](#boolean)
+
+    Whether the device follows the rules to choose which connection to keep when two devices connect to each other at the same time (see Device Connection). Only used in LAN connections. Only sent in the first packet, before the connection is encrypted. If missing, the device doesn't support it.
+
+* `connectionNumber`: [**`Number`**](#number)
+
+    **`range`**: `1–9007199254740991`
+
+    A random number, higher than the number of the connection that the sender is already using with the other device, if any (see Device Connection). Only used in LAN connections, and must only be sent once the connection is encrypted. It can be too large for a 32-bit integer. If the value isn't an integer in this range, it must be treated as if the field was missing.
 
 ## Device Pairing
 
